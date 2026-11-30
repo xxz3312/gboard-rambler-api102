@@ -44,6 +44,23 @@ public final class SettingsActivityLaunchTest {
             assertTrue(intent.getStringExtra(android.content.Intent.EXTRA_TITLE).endsWith(".txt"));
         }
     }
+    @Test public void disconnectedToggleDoesNotClaimSuccessfulSync() {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences prefs = context.getSharedPreferences("features", 0);
+        prefs.edit().clear().commit();
+        try (ActivityController<SettingsActivity> controller = Robolectric.buildActivity(SettingsActivity.class)) {
+            SettingsActivity activity = controller.setup().visible().get();
+            assertFalse(ModuleApp.connected());
+            findSwitch(activity.findViewById(android.R.id.content), UpstreamFeature.QUICK_INSERT.title)
+                    .setChecked(true);
+            org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowLooper>
+                    extract(android.os.Looper.getMainLooper()).idle();
+            android.widget.TextView feedback = activity.findViewById(com.google.android.material.R.id.snackbar_text);
+            assertNotNull(feedback);
+            assertEquals("已保存，等待 LSPosed 服务连接", feedback.getText().toString());
+            assertTrue(prefs.getBoolean("quick_insert", false));
+        } finally { prefs.edit().clear().commit(); }
+    }
     @Test public void upstreamSwitchesPersistIndependentlyAcrossRelaunch() {
         android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
         android.content.SharedPreferences prefs = context.getSharedPreferences("features", 0);

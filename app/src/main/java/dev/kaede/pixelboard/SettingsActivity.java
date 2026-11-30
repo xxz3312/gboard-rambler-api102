@@ -207,10 +207,9 @@ public final class SettingsActivity extends AppCompatActivity {
         compatibilitySummary = compatibility.summary;
         divider(status);
         row(status, "同步配置", "将开关设置同步到 LSPosed", R.drawable.ic_sync, () -> {
-            ((ModuleApp) getApplication()).sync();
+            ModuleApp.SyncResult result = ((ModuleApp) getApplication()).sync();
             refreshStatus();
-            Snackbar.make(root, ModuleApp.connected() ? "已请求同步，结果见运行详情" : "等待 LSPosed 服务连接",
-                    Snackbar.LENGTH_SHORT).show();
+            Snackbar.make(root, result.message, Snackbar.LENGTH_SHORT).show();
         });
         divider(status);
         restartAction = row(status, "重启 Gboard", "需要 Root 权限", R.drawable.ic_restart,
@@ -416,9 +415,9 @@ public final class SettingsActivity extends AppCompatActivity {
         group.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
         if (key != null) toggle.setOnCheckedChangeListener((button, checked) -> {
             prefs.edit().putBoolean(key, checked).apply();
-            ((ModuleApp) getApplication()).sync();
+            ModuleApp.SyncResult result = ((ModuleApp) getApplication()).sync();
             if (!"diagnostics".equals(key))
-                Snackbar.make(root, "已同步运行时策略；缓存界面未刷新时重启 Gboard", Snackbar.LENGTH_SHORT).show();
+                Snackbar.make(root, result.message, Snackbar.LENGTH_SHORT).show();
         });
         return toggle;
     }
