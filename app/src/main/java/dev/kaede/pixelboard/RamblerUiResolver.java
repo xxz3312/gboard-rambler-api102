@@ -16,7 +16,6 @@ import org.luckypray.dexkit.result.MethodData;
 
 /** Resolves the complete native key construction and notification graph, without symbol names. */
 final class RamblerUiResolver {
-    static final String BASE = "com/google/android/apps/inputmethod/libs/agenticdictation/ui/impl/AbstractRamblerUiController";
     static final String HEADER = "com/google/android/apps/inputmethod/libs/agenticdictation/ui/impl/RamblerUiVkController";
     static final int HEADER_KEY=0, WIDGET_KEY=1, FACTORY=2, BUILDER=3, LABEL=4, BUILD=5,
             CLOSE_KEY=6, CLOSE_ICON=7, TEARDOWN=8, HIDE=9, ADD=10, REMOVE=11;
@@ -34,7 +33,7 @@ final class RamblerUiResolver {
     private RamblerUiResolver() {}
 
     static Binding resolve(Context context, ClassLoader loader) throws Exception {
-        String fingerprint="rambler-ui-2|"+GboardResolver.fingerprint(context);
+        String fingerprint="rambler-ui-3|"+GboardResolver.fingerprint(context);
         SharedPreferences cache=context.getSharedPreferences("pixelboard_rambler_ui",0);
         int slot=context.getResources().getIdentifier("key_pos_header_end_extra_key","id",context.getPackageName());
         if (slot == 0) throw new IllegalArgumentException("UI missing extra key slot");
@@ -122,8 +121,11 @@ final class RamblerUiResolver {
         return methods.iterator().next();
     }
     private static Method[] scan(HostDex dex,ClassLoader loader) throws Exception {
-        Class<?> base=owner(dex,loader,BASE), header=owner(dex,loader,HEADER);
-        require(header.getSuperclass()==base);
+        Class<?> header=owner(dex,loader,HEADER);
+        // Some builds retain the header marker but no longer emit the superclass marker.
+        // The key factory and both subclasses must still pass the complete graph checks.
+        Class<?> base=header.getSuperclass();
+        require(base!=null && base!=Object.class);
         List<MethodData> baseMethods=members(dex,base);
         List<Method> factories=new ArrayList<>();
         for(MethodData data:baseMethods) if(data.getParamTypeNames().equals(Arrays.asList("int","java.lang.Runnable"))) {

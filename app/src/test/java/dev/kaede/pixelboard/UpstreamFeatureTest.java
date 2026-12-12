@@ -23,12 +23,19 @@ public final class UpstreamFeatureTest {
 
     @Test public void numericOverridesPreserveHostTypes() {
         assertEquals(1L, value("smart_compose_status", 0L, UpstreamFeature.SMART_COMPOSE));
-        assertEquals(2L, value("intended_oov_min_count", 4L, UpstreamFeature.FAST_LEARNING));
+        assertEquals(1L, value("intended_oov_min_count", 4L, UpstreamFeature.FAST_LEARNING));
         assertEquals(500L, value("add_pending_oovs_on_create_max_ms", 1000L, UpstreamFeature.FAST_LEARNING));
-        assertEquals(-5.0d, value("threshold_for_candidates_from_user_history", -2.0d, UpstreamFeature.FAST_LEARNING));
+        assertEquals(-2.0d, value("threshold_for_candidates_from_user_history", -5.0d, UpstreamFeature.FAST_LEARNING));
         assertEquals(4, value("intended_oov_min_count", 4, UpstreamFeature.FAST_LEARNING));
         assertEquals("proto", value("config_expression", "proto", UpstreamFeature.EMOJI_SUGGESTIONS));
         assertNull(UpstreamFeature.transform("super_insert", null, feature -> true));
+    }
+
+    @Test public void candidatePolicyRespectsTheOwningSwitch() {
+        assertEquals(false, value("auto_correct_with_replace_text", true, UpstreamFeature.AUTO_CORRECTION));
+        assertEquals(true, value("auto_correct_with_replace_text", true, UpstreamFeature.EMOJI_SUGGESTIONS));
+        assertEquals(true, value("higher_ranked_emoji_candidates_at_end", false, UpstreamFeature.EMOJI_SUGGESTIONS));
+        assertEquals(false, value("higher_ranked_emoji_candidates_at_end", false, UpstreamFeature.AUTO_CORRECTION));
     }
 
     @Test public void unrelatedGatesAndPersonalContextSourcesAreUntouched() {

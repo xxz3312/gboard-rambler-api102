@@ -27,7 +27,8 @@ public enum UpstreamFeature {
     EMOJI_SUGGESTIONS("emoji_suggestions", "输入时联想表情", "根据输入词语显示表情候选；需开启 Gboard 表情建议",
             "config_expression", "enable_concept_prediction_engine", "enable_rule_based_concept_prediction",
             "enable_last_word_rule_based_concept_prediction", "enable_suffix_rule_based_concept_prediction",
-            "enable_emoji_suggestion_from_top_candidate", "enable_predictions_from_emoji_shortcuts",
+            "enable_emoji_suggestion_from_top_candidate", "higher_ranked_emoji_candidates_at_end",
+            "enable_predictions_from_emoji_shortcuts",
             "enable_ngram_emoji_shortcuts_by_spans", "enable_ngram_emoji_shortcuts_for_prediction",
             "retain_emoji_shortcut_candidates_on_selection"),
     GLIDE_TYPING("glide_typing", "滑行输入增强", "启用手势流与两阶段解码；需语言模型支持",
@@ -35,7 +36,7 @@ public enum UpstreamFeature {
     AUTO_CORRECTION("auto_correction", "自动纠错增强", "改善空格纠错与候选提交；保留原有应用和语言限制",
             "enable_space_transposition_post_correction", "enable_pk_spatial_model_features",
             "enable_pk_auto_correction_trigger_predictor", "enable_post_correction_trigger_predictor",
-            "populate_preemptive_next_key_predictions", "auto_correct_with_replace_text",
+            "populate_preemptive_next_key_predictions", "populate_score_for_unmatched_literal_candidate",
             "enable_revert_auto_correct_on_pk", "enable_decoder_response_wait_without_lock",
             "try_initialize_decoder_after_lm_loads"),
     INCOGNITO("incognito_entry", "手动无痕入口", "显示 Gboard 原生无痕模式切换入口",
@@ -54,7 +55,7 @@ public enum UpstreamFeature {
             "enable_emojify_shortcut_when_followed_by_emoji", "enable_emojify_when_talkback_on"),
     PROOFREAD_CHIPS("proofread_chips", "校对与纠错按钮", "启用原生校对候选按钮；需 Gboard 校对能力可用",
             "enable_spellchecker_chips_ui", "enable_spellchecker_chips_ui_web_view"),
-    WRITING_ALL_APPS("writing_all_apps", "扩展校对应用范围", "清除 Gboard 的校对应用过滤配置；需同时开启 AI 写作工具，应用仍需兼容输入法"),
+    WRITING_ALL_APPS("writing_all_apps", "扩展校对应用范围", "允许更多应用使用 Gboard 校对；需同时开启 AI 写作工具，应用仍需兼容输入法"),
     OPAQUE_EMOJI("opaque_emoji", "候选表情完整色彩", "绘制候选表情时恢复不透明色彩；普通文字保持原样");
 
     public final String key, title, summary;
@@ -79,14 +80,14 @@ public enum UpstreamFeature {
         MAGIC_EMOJI.overrides.put("emojify_app_allowlist", "*");
         MAGIC_EMOJI.overrides.put("emojify_enabled_patterns_in_order", "1,2,3");
         MAGIC_EMOJI.overrides.put("enable_emojify_model", false);
+        AUTO_CORRECTION.overrides.put("auto_correct_with_replace_text", false);
         AUTO_CORRECTION.overrides.put("delay_to_wait_for_suggestions_before_commit_ms", 150L);
         SMART_COMPOSE.overrides.put("smart_compose_status", 1L);
-        // Use the actual upstream runtime values, rather than README's older threshold of 1.
-        FAST_LEARNING.overrides.put("intended_oov_min_count", 2L);
+        FAST_LEARNING.overrides.put("intended_oov_min_count", 1L);
         FAST_LEARNING.overrides.put("min_char_num_limit_for_single_word_predictions", 2L);
         FAST_LEARNING.overrides.put("add_pending_oovs_on_reset_max_ms", 500L);
         FAST_LEARNING.overrides.put("add_pending_oovs_on_create_max_ms", 500L);
-        FAST_LEARNING.overrides.put("threshold_for_candidates_from_user_history", -5.0d);
+        FAST_LEARNING.overrides.put("threshold_for_candidates_from_user_history", -2.0d);
     }
 
     public static boolean targeted(String name) {

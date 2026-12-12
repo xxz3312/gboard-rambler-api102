@@ -22,12 +22,13 @@ public final class WritingToolsFlagPolicy {
             "enable_writing_tools_replace_button",
             "enable_writing_tools_cooperative_mode",
             "writing_helper_enable_text_stylization_internal",
-            "writing_helper"
+            "writing_helper",
+            "writing_helper_on_selected_text",
+            "writing_tools_use_v2_landscape_layout"
         )));
     // Match the upstream default: basic cloud tools, with V2 disabled.
-    private static final Set<String> V2_DISABLED = Collections.unmodifiableSet(
+    private static final Set<String> DISABLED = Collections.unmodifiableSet(
         new HashSet<>(Arrays.asList(
-            "writing_helper_on_selected_text",
             "enable_nga_lab_modeless_smartedit",
             "enable_writing_tools_v2",
             "enable_writing_tools_v2_on_toolbar",
@@ -40,15 +41,24 @@ public final class WritingToolsFlagPolicy {
             "writing_tools_v2_display_instruction_suggestions_in_zero_state",
             "writing_tools_v2_allow_empty_user_instruction",
             "writing_tools_v2_show_predefined_prompts",
-            "enable_writing_tools_v2_tutorial_prompts"
+            "enable_writing_tools_v2_tutorial_prompts",
+            "writing_helper_enable_partial_selection_on_long_input",
+            "truncate_text_after_cursor_in_gmail"
         )));
+    private static final Set<String> WORD_LIMIT_FLAGS = Collections.unmodifiableSet(
+        new HashSet<>(Arrays.asList(
+            "writing_helper_input_words_limit",
+            "writing_helper_input_words_limit_v2",
+            "writing_helper_input_words_limit_for_on_device_proofread"
+        )));
+
     private static final Set<String> LANGUAGE_FLAGS = Collections.unmodifiableSet(
         new HashSet<>(Arrays.asList(
             "writing_helper_supported_language_tags", "llm_pc_supported_language_tags"
         )));
     public static boolean targeted(String name) {
-        return name != null && (LEGACY.contains(name) || V2_DISABLED.contains(name)
-                || LANGUAGE_FLAGS.contains(name)
+        return name != null && (LEGACY.contains(name) || DISABLED.contains(name)
+                || LANGUAGE_FLAGS.contains(name) || WORD_LIMIT_FLAGS.contains(name)
                 || "writing_tools_enable_hybrid".equals(name)
                 || "enable_on_device_proofread".equals(name)
                 || "enable_writing_tools_voice_commands".equals(name)
@@ -71,15 +81,17 @@ public final class WritingToolsFlagPolicy {
     static Object overrideValue(String name, Object original, boolean enabled, boolean allApps) {
         if (!enabled || !targeted(name)) return original;
         if ("proofread_supported_apps".equals(name))
-            return allApps && original instanceof String ? "" : original;
+            return allApps && original instanceof String ? "*" : original;
         if ("writing_tools_v2_backend_type".equals(name))
             return original instanceof Long ? Long.valueOf(1L) : original;
+        if (WORD_LIMIT_FLAGS.contains(name))
+            return original instanceof Long ? Long.valueOf(2000L) : original;
         if (LANGUAGE_FLAGS.contains(name))
             return original instanceof String ? "*" : original;
         if ("nga_lab_modeless_smartedit_regex_version".equals(name))
             return original instanceof String && ((String) original).isEmpty() ? "v3" : original;
         if (!(original instanceof Boolean)) return original;
-        if (V2_DISABLED.contains(name) || "writing_tools_enable_hybrid".equals(name)
+        if (DISABLED.contains(name) || "writing_tools_enable_hybrid".equals(name)
                 || "enable_on_device_proofread".equals(name))
             return Boolean.FALSE;
         if (LEGACY.contains(name) || "enable_writing_tools_voice_commands".equals(name))

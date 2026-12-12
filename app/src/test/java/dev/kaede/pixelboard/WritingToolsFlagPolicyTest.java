@@ -7,10 +7,12 @@ public final class WritingToolsFlagPolicyTest {
     private static final String[] BASIC = {
         "config_proofread", "writing_tools", "enable_writing_tools_replace_button", "writing_tools_enable_stable_entrance", "enable_writing_tools_cooperative_mode",
         "writing_tools_replace_button", "writing_helper_enable_text_stylization_internal",
-        "writing_helper", "enable_writing_tools_voice_commands"
+        "writing_helper", "enable_writing_tools_voice_commands", "writing_helper_on_selected_text",
+        "writing_tools_use_v2_landscape_layout"
     };
     private static final String[] OFF = {
-        "writing_helper_on_selected_text", "enable_nga_lab_modeless_smartedit",
+        "enable_nga_lab_modeless_smartedit",
+        "writing_helper_enable_partial_selection_on_long_input", "truncate_text_after_cursor_in_gmail",
         "enable_writing_tools_v2_tutorial_prompts",
         "enable_writing_tools_v2", "enable_writing_tools_v2_on_toolbar",
         "enable_writing_tools_suggest_style", "enable_writing_tools_my_style",
@@ -38,8 +40,17 @@ public final class WritingToolsFlagPolicyTest {
         String original = "exclude:com.example.app";
         assertEquals(original, WritingToolsFlagPolicy.overrideValue("proofread_supported_apps", original, true, false));
         assertEquals(original, WritingToolsFlagPolicy.overrideValue("proofread_supported_apps", original, false, true));
-        assertEquals("", WritingToolsFlagPolicy.overrideValue("proofread_supported_apps", original, true, true));
+        assertEquals("*", WritingToolsFlagPolicy.overrideValue("proofread_supported_apps", original, true, true));
         assertEquals(false, WritingToolsFlagPolicy.overrideValue("proofread_supported_apps", false, true, true));
+    }
+    @Test public void wordLimitsOnlyOverrideLongValuesWhenEnabled() {
+        for (String flag : new String[]{"writing_helper_input_words_limit",
+                "writing_helper_input_words_limit_v2",
+                "writing_helper_input_words_limit_for_on_device_proofread"}) {
+            assertEquals(2000L, apply(flag, 100L));
+            assertEquals(100, apply(flag, 100));
+            assertEquals(100L, WritingToolsFlagPolicy.overrideValue(flag, 100L, false));
+        }
     }
     @Test public void regexFallbackPreservesExistingConfiguration() {
         assertEquals("v3", apply("nga_lab_modeless_smartedit_regex_version", ""));
@@ -69,7 +80,8 @@ public final class WritingToolsFlagPolicyTest {
     @Test public void unrelatedAndRamblerFlagsStayUntouched() {
         for (String flag : new String[] {null, "unknown", "enable_agentic_dictation",
                 "config_agentic_dictation", "ad_activation_type", "show_rambler_dict_settings",
-                "enable_writing_tools_for_minors", "writing_helper_server_target"}) {
+                "enable_writing_tools_for_minors", "writing_helper_server_target",
+                "writing_tools_context_opt_in"}) {
             assertFalse(WritingToolsFlagPolicy.targeted(flag));
             Object original = new Object();
             assertSame(original, apply(flag, original));
