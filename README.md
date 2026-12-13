@@ -8,10 +8,10 @@
 
 [前往 Release 下载](https://github.com/xxz3312/gboard-rambler-api102/releases/latest)
 
-0.2.7 APK 的 SHA-256：
+0.2.8 APK 的 SHA-256：
 
 ```text
-855f6f5b01e862be409dc512d57637b52370c34ddf192d3e92797d480f012213
+79dc4d44925bce103e6fcc5fd546a5837532d3f707059f435ad7d2a82a0e4f6e
 ```
 
 ## 0.2.8
