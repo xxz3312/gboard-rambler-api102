@@ -6,7 +6,18 @@ import java.util.function.Predicate;
 
 /** Opt-in subset of PixelBoard runtime policies, GPL-3.0. No persistent host writes. */
 public enum UpstreamFeature {
-    EMOJI_PALETTE("emoji_palette", "表情面板 V2", "启用新版表情选择面板",
+    CURSOR("free_cursor", "自由光标与锁定", "启用 Gboard 光标移动和锁定模式", "free_cursor", "free_cursor_lock_mode"),
+    RECENT("recent_history", "扩展剪贴板历史", "保留原过期规则，最近项目和固定项目合计最多 100 条"),
+    HISTORY("undo_history", "扩展撤销记录", "解除当前输入会话的撤销条数和字符限制，长文编辑可能增加内存占用"),
+    CLEAR("clipboard_clear", "剪贴板快速清理", "在剪贴板工具栏清除未固定项目或全部记录"),
+    VERBATIM("verbatim", "逐字听写", "Rambler 保留重复、口头禅和原句结构"),
+    EXPRESSIVE("expressive", "Material 3 表现力外观", "工具栏、语音浮窗和剪贴板跟随键盘主题", "top_rounded_keyboard", "always_top_rounded_keyboard_for_debug"),
+    BOUNCE("bounce", "按键回弹", "配合表现力外观使用，系统关闭动画时停用"),
+    INVERT("invert", "反向顶角", "在表现力外观下启用反向圆角、阴影和菜单过渡"),
+    THEMES("custom_themes", "自定义主题", "在 Gboard 主题页导入 .pack 或 .zip，支持半透明背景"),
+    LONG_TRANSLATE("long_translate", "长文本翻译", "通过 Gboard 原翻译服务分段处理长文本，合并后显示"),
+    TRANSLATE("translate_preview", "剪贴板翻译预览", "打开翻译时将普通剪贴板文本交给 Gboard 翻译服务，点击插入后才写入"),
+    EMOJI_PALETTE("emoji_palette", "表情面板 V2", "启用可展开的表情搜索和分类栏", "enable_emoji_simplified_header_icon_peek",
             "emoji_palette_v2", "enable_emoji_frequent_recent_switch_option"),
     FREQUENT_EMOJI("frequent_emoji", "常用表情优先", "将最近表情页切换为常用表情；关闭后遵循 Gboard 原设置",
             "enable_frequent_emoji_recent_Tab"),
@@ -69,6 +80,7 @@ public enum UpstreamFeature {
     }
 
     static {
+        EXPRESSIVE.overrides.put("top_rounded_keyboard_radius", 28.0d);
         UNDO.overrides.put("undo_stop_deferred_range_notification", false);
         UNDO.overrides.put("undo_stop_pk_handling", false);
         UNDO.overrides.put("undo_promotion_banner_threshold", 1L);

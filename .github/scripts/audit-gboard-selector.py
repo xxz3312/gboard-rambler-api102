@@ -62,9 +62,14 @@ roles = dict(zip(("layout", "setup", "create", "write", "read", "defaults"),
 source = (Path(__file__).resolve().parents[2] / "app/src/main/java/dev/kaede/pixelboard/RamblerBindings.java").read_text()
 profiles = re.findall(r'new Profile\("([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)"\)', source)
 matching_profiles = []
-for version, ln, wn, wa, ro, do, dn in profiles:
-    expected = dict(layout=(voice, ln, "()I"), setup=(voice, "ac", "()V"),
-        create=(voice, "f", "(Landroid/os/Bundle;)V"),
+profiles = [(*p, "ac", "f") for p in profiles]
+for args in re.findall(r'new Profile\(([^()]+)\)', source):
+    parts = re.findall(r'"([^"]+)"', args)
+    if len(parts) == 9:
+        profiles.append(parts)
+for version, ln, wn, wa, ro, do, dn, sn, cn in profiles:
+    expected = dict(layout=(voice, ln, "()I"), setup=(voice, sn, "()V"),
+        create=(voice, cn, "(Landroid/os/Bundle;)V"),
         write=(voice, wn, "(ZL" + wa + ";" + selector + selector + ")V"),
         read=("L" + ro + ";", "a", "(Landroid/content/Context;)Z"), defaults=("L" + do + ";", dn, "()V"))
     if all((m["owner"], m["name"], m["desc"]) == expected[role] for role, m in roles.items()):

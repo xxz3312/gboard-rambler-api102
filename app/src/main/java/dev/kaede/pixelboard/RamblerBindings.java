@@ -13,10 +13,14 @@ public final class RamblerBindings {
         public final TargetMethod layout, setup, create, write, read, defaults;
         private Profile(String id, String layoutName, String writeName, String writeArg,
                         String readOwner, String defaultOwner, String defaultName) {
+            this(id, layoutName, writeName, writeArg, readOwner, defaultOwner, defaultName, "ac", "f");
+        }
+        private Profile(String id, String layoutName, String writeName, String writeArg,
+                        String readOwner, String defaultOwner, String defaultName, String setupName, String createName) {
             this.id = id;
             layout = new TargetMethod(VOICE, layoutName, "int");
-            setup = new TargetMethod(VOICE, "ac", "void");
-            create = new TargetMethod(VOICE, "f", "void", "android.os.Bundle");
+            setup = new TargetMethod(VOICE, setupName, "void");
+            create = new TargetMethod(VOICE, createName, "void", "android.os.Bundle");
             write = new TargetMethod(VOICE, writeName, "void", "boolean", writeArg, SELECTOR, SELECTOR);
             read = new TargetMethod(readOwner, "a", "boolean", "android.content.Context");
             defaults = new TargetMethod(defaultOwner, defaultName, "void");
@@ -29,6 +33,7 @@ public final class RamblerBindings {
         public TargetMethod[] all() { return new TargetMethod[]{layout,setup,create,write,read,defaults}; }
     }
     public static final Profile[] PROFILES = {
+        new Profile("18.8.4", "aD", "aF", "qzo", "ndk", "fiw", "if", "ab", "e"),
         // Full six-method family audited against the supplied 18.5.6 APK; all descriptors
         // are revalidated at runtime. Semantic scanning remains the primary route.
         new Profile("18.5.6", "aC", "aE", "qvt", "nca", "fhv", "hU"),

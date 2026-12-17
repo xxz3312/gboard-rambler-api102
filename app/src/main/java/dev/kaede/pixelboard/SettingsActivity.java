@@ -1,5 +1,6 @@
 package dev.kaede.pixelboard;
 
+import android.content.Intent;
 import android.content.ComponentName;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -230,6 +231,8 @@ public final class SettingsActivity extends AppCompatActivity {
                 this::checkForUpdates).view;
         updateAction.setId(R.id.check_updates);
         divider(about);
+        row(about, "分享模块 APK", "分享当前已安装的 Gboard Rambler", R.drawable.ic_info, this::shareModule);
+        divider(about);
         row(about, "使用说明", "网络、语言与使用范围", R.drawable.ic_help, () ->
                 new MaterialAlertDialogBuilder(this).setTitle("使用说明")
                         .setMessage("AI 写作工具需要联网，并完成 Gboard 的同意流程。建议先在普通便签中用英语测试；部分应用可能被 Gboard 排除。\n\n开关开启、配置同步或适配成功不代表云端请求成功。修改功能后，请强制停止并重新唤起 Gboard。")
@@ -310,6 +313,27 @@ public final class SettingsActivity extends AppCompatActivity {
             });
         },"diagnostic-export").start();
     }
+    private void shareModule() {
+        new Thread(() -> {
+            try {
+                java.io.File directory = new java.io.File(getCacheDir(), "module-share");
+                java.nio.file.Files.createDirectories(directory.toPath());
+                java.io.File apk = new java.io.File(directory, "Gboard-Rambler-" + BuildConfig.VERSION_NAME + ".apk");
+                java.nio.file.Files.copy(new java.io.File(getApplicationInfo().sourceDir).toPath(),
+                        apk.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                        this, getPackageName() + ".share", apk);
+                Intent share = new Intent(Intent.ACTION_SEND).setType("application/vnd.android.package-archive")
+                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) startActivity(Intent.createChooser(share, "分享模块 APK"));
+                });
+            } catch (java.io.IOException | RuntimeException failure) {
+                runOnUiThread(() -> Snackbar.make(root, "无法准备模块 APK", Snackbar.LENGTH_SHORT).show());
+            }
+        }, "ModuleShare").start();
+    }
+
     private void checkForUpdates() {
         if (updateRunning) return;
         updateRunning = true; updateAction.setEnabled(false);
@@ -425,6 +449,20 @@ public final class SettingsActivity extends AppCompatActivity {
     void renderUpstream(NativeSettingsCatalog.Result catalog) {
         shownNativeSettings=catalog;
         upstreamGroup.removeAllViews();
+        android.widget.Button instruction = new android.widget.Button(this);
+        instruction.setText("设置 Rambler 听写指令");
+        instruction.setOnClickListener(view -> {
+            android.widget.EditText input = new android.widget.EditText(this);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
+            input.setText(prefs.getString("dictation_instruction",""));
+            new MaterialAlertDialogBuilder(this).setTitle("指令会随听写发送给语音服务，请勿填写隐私信息")
+                    .setView(input).setNegativeButton("取消", null)
+                    .setPositiveButton("保存", (d,w) -> {
+                        prefs.edit().putString("dictation_instruction", input.getText().toString().trim()).apply();
+                        ((ModuleApp)getApplication()).sync();
+                    }).show();
+        });
+        upstreamGroup.addView(instruction);
         boolean first=true;
         for(UpstreamFeature feature:UpstreamFeature.values()) {
             if(catalog.owns(feature)) continue;

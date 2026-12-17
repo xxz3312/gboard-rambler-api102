@@ -9,10 +9,15 @@ package dev.kaede.pixelboard;
 
 import org.junit.Assert;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.util.Collections;
 import java.util.List;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
 public final class RamblerDictationRuntimeTest {
 
     public static class FakeDiff {
@@ -64,9 +69,18 @@ public final class RamblerDictationRuntimeTest {
 
     public static class FakeExtension {
         public FakeSurroundingText i;
+        public android.view.inputmethod.EditorInfo g;
 
         public FakeExtension(String textBefore, String selectedText, String textAfter) {
             this.i = new FakeSurroundingText(textBefore, selectedText, textAfter);
+        }
+
+        public FakeExtension(String textBefore, String selectedText, String textAfter, String packageName) {
+            this.i = new FakeSurroundingText(textBefore, selectedText, textAfter);
+            if (packageName != null) {
+                this.g = new android.view.inputmethod.EditorInfo();
+                this.g.packageName = packageName;
+            }
         }
     }
 
@@ -163,10 +177,13 @@ public final class RamblerDictationRuntimeTest {
 
         RamblerDictationRuntime.filterVoiceText(ext, proto);
 
-        // Diff must be cleared, intent reset to dictation (0), and span committed verbatim:
-        Assert.assertNull(action.e);
+        // Diff must be rewritten as a pure-append diff preserving preceding text, intent reset to dictation (0), and span committed:
+        Assert.assertNotNull(action.e);
+        Assert.assertEquals(existing + " " + spoken, ((FakeDiff) action.e).c);
+        Assert.assertEquals("", ((FakeDiff) action.e).d);
+        Assert.assertEquals("", ((FakeDiff) action.e).e);
         Assert.assertEquals(0, action.c);
-        Assert.assertEquals(0, action.b & 0x10);
+        Assert.assertEquals(0x10, action.b & 0x10);
 
         Assert.assertEquals(spoken, span.c);
     }
@@ -311,9 +328,65 @@ public final class RamblerDictationRuntimeTest {
 
         RamblerDictationRuntime.filterVoiceText(ext, proto);
 
-        // Already has prefix and delta, left untouched:
-        Assert.assertEquals("Hello world", span.c);
+        Assert.assertEquals("world", span.c);
+        Assert.assertEquals("Hello world", action.e.c);
+        Assert.assertEquals("", action.e.d);
         Assert.assertEquals(0, action.c);
+    }
+
+    @Test
+    public void appendsNewSpeechOnceWhenRestartedSessionEchoesEarlierTextTwice() {
+        FakeAction action = new FakeAction();
+        action.d = "Test 2";
+        FakeSpan span = new FakeSpan();
+        span.c = "Test 1 Test 2Test 1";
+        span.j = action;
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(
+                new FakeExtension1883("Test 1", "", " after"), proto);
+
+        Assert.assertEquals("Test 2", span.c);
+        Assert.assertEquals("Test 1 Test 2", action.e.c);
+        Assert.assertEquals("", action.e.d);
+        Assert.assertEquals(" after", action.e.e);
+    }
+
+    @Test
+    public void keepsPunctuationWhenRamblerReturnsExistingTextAndSpokenText() {
+        FakeAction action = new FakeAction();
+        action.d = "are you ready";
+        FakeSpan span = new FakeSpan();
+        span.c = "Test 1 Are you ready?";
+        span.j = action;
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(
+                new FakeExtension1883("Test 1", "", ""), proto);
+
+        Assert.assertEquals("Are you ready?", span.c);
+        Assert.assertEquals("Test 1 Are you ready?", action.e.c);
+    }
+
+    @Test
+    public void preservesExplicitTranslationResultThatStartsWithExistingText() {
+        FakeAction action = new FakeAction();
+        action.c = 3;
+        action.d = "translate in Indonesian";
+        FakeSpan span = new FakeSpan();
+        span.c = "Hello. Ayo bermain bersama.";
+        span.j = action;
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(
+                new FakeExtension1883("Hello.", "", ""), proto);
+
+        Assert.assertEquals(3, action.c);
+        Assert.assertEquals("Hello. Ayo bermain bersama.", span.c);
+        Assert.assertNull(action.e);
     }
 
     @Test
@@ -495,13 +568,299 @@ public final class RamblerDictationRuntimeTest {
     }
 
     @Test
+    public void clearsDiffAndCommitsVerbatimTranscriptForMicrosoftWord() {
+        FakeExtension ext = new FakeExtension("Existing text in doc", "", "", "com.microsoft.office.word");
+
+        FakeAction action = new FakeAction();
+        action.b = 0x10;
+        action.c = 3;
+        action.d = "dictated speech";
+
+        FakeDiff diff = new FakeDiff();
+        diff.c = "Existing ";
+        diff.d = "text";
+        diff.e = "";
+        action.e = diff;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "Existing dictated speech in doc";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        // In Word, diff must be rewritten as a pure-append diff so formatting & existing text stay intact.
+        Assert.assertNotNull(action.e);
+        Assert.assertEquals("Existing text in doc dictated speech", ((FakeDiff) action.e).c);
+        Assert.assertEquals("", ((FakeDiff) action.e).d);
+        Assert.assertEquals("", ((FakeDiff) action.e).e);
+        Assert.assertEquals(0x10, action.b & 0x10);
+        Assert.assertEquals(0, action.c);
+        Assert.assertEquals("dictated speech", span.c);
+    }
+
+    public static class FakeSurroundingText1883 {
+        private final CharSequence textBefore;
+        private final CharSequence selectedText;
+        private final CharSequence textAfter;
+
+        FakeSurroundingText1883(CharSequence before, CharSequence selected, CharSequence after) {
+            this.textBefore = before;
+            this.selectedText = selected;
+            this.textAfter = after;
+        }
+
+        public CharSequence o() {
+            return textBefore;
+        }
+
+        public CharSequence m() {
+            return selectedText;
+        }
+
+        public CharSequence n() {
+            return textAfter;
+        }
+    }
+
+    public static class FakeExtension1883 {
+        public FakeSurroundingText1883 j;
+        public android.view.inputmethod.EditorInfo h;
+
+        FakeExtension1883(CharSequence before, CharSequence selected, CharSequence after) {
+            this.j = new FakeSurroundingText1883(before, selected, after);
+        }
+    }
+
+    @Test
+    public void test1883SurroundingTextFieldJExtractsTextAndClearsErrantDiff() {
+        FakeExtension1883 ext = new FakeExtension1883(
+                "Mi je boltoy te type hotoy na ata clearly?", "", "");
+
+        FakeAction action = new FakeAction();
+        action.b = 0x10;
+        action.c = 3;
+        action.d = "new words";
+
+        FakeDiff diff = new FakeDiff();
+        diff.c = "";
+        diff.d = "Mi je boltoy te type hotoy na ata clearly?";
+        diff.e = "";
+        action.e = diff;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "new words";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        FakeDiff updatedDiff = (FakeDiff) action.e;
+        Assert.assertEquals("Mi je boltoy te type hotoy na ata clearly? new words", updatedDiff.c);
+        Assert.assertEquals("", updatedDiff.d);
+        Assert.assertEquals("", updatedDiff.e);
+        Assert.assertEquals(0x10, action.b & 0x10);
+        Assert.assertEquals(0, action.c);
+        Assert.assertEquals("new words", span.c);
+    }
+
+    @Test
+    public void stripsEchoedBeforePrefixFollowedByNewWords() {
+        String existing = "Mi je boltoy te type hotoy na ata clearly?";
+        FakeExtension1883 ext = new FakeExtension1883(existing + " ", "", "");
+
+        FakeAction action = new FakeAction();
+        action.c = 3;
+        action.d = existing + " Ani ata navin vakya";
+
+        FakeSpan span = new FakeSpan();
+        span.c = existing + " Ani ata navin vakya";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        FakeDiff updatedDiff = (FakeDiff) action.e;
+        Assert.assertEquals(existing + " Ani ata navin vakya", updatedDiff.c);
+        Assert.assertEquals("", updatedDiff.d);
+        Assert.assertEquals("", updatedDiff.e);
+        Assert.assertEquals("Ani ata navin vakya", span.c);
+        Assert.assertEquals(0, action.c);
+    }
+
+    @Test
+    public void preservesExistingFieldWhenDictationStopsWithNullDiffInWhatsApp() {
+        String existing = "Hey are you free today?";
+        FakeExtension1883 ext = new FakeExtension1883(existing, "", "");
+        ext.h = new android.view.inputmethod.EditorInfo();
+        ext.h.packageName = "com.whatsapp";
+
+        FakeAction action = new FakeAction();
+        action.c = 0;
+        action.d = "Let's meet at five.";
+        action.e = null;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "Let's meet at five.";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        FakeDiff updatedDiff = (FakeDiff) action.e;
+        Assert.assertEquals("Hey are you free today? Let's meet at five.", updatedDiff.c);
+        Assert.assertEquals("", updatedDiff.d);
+        Assert.assertEquals("", updatedDiff.e);
+        Assert.assertEquals(0x10, action.b & 0x10);
+        Assert.assertEquals("Let's meet at five.", span.c);
+    }
+
+    @Test
+    public void preservesPreviouslyDictatedVietnameseTextOnMicReconnectAndNfdEcho() {
+        String nfcExisting = "Xin chào bạn, hôm nay trời đẹp quá";
+        String nfdEcho = "Xin cha\u0300o ba\u0323n, ho\u0302m nay tro\u031b\u0300i \u0111e\u0323p qua\u0301";
+        FakeExtension1883 ext = new FakeExtension1883(nfcExisting, "", "");
+
+        FakeAction action = new FakeAction();
+        action.b = 0x10;
+        action.c = 3;
+        action.d = nfdEcho + " đúng không";
+
+        FakeDiff diff = new FakeDiff();
+        diff.c = "";
+        diff.d = nfdEcho;
+        diff.e = "";
+        action.e = diff;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "đúng không";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        Assert.assertEquals(nfcExisting + " đúng không", diff.c);
+        Assert.assertEquals("", diff.d);
+        Assert.assertEquals("", diff.e);
+        Assert.assertEquals(0, action.c);
+        Assert.assertEquals("đúng không", span.c);
+    }
+
+    @Test
+    public void preservesWordsThatOnlyStartWithThePreviousText() {
+        Assert.assertEquals("there is more",
+                RamblerDictationRuntime.stripExistingBeforePrefix("there is more", "the"));
+        Assert.assertEquals("café today",
+                RamblerDictationRuntime.stripExistingBeforePrefix("café today", "cafe"));
+        Assert.assertEquals("can't wait",
+                RamblerDictationRuntime.stripExistingBeforePrefix("can't wait", "can"));
+        Assert.assertEquals("next line",
+                RamblerDictationRuntime.stripExistingBeforePrefix("the next line", "the"));
+        Assert.assertEquals("next line",
+                RamblerDictationRuntime.stripExistingBeforePrefix("the\u00a0next line", "the"));
+    }
+
+    @Test
+    public void keepsDistinctSpanWhenTranscriptOnlyEchoesBefore() {
+        String existing = "Mi je boltoy te type hotoy na ata clearly?";
+        FakeExtension1883 ext = new FakeExtension1883(existing, "", "");
+
+        FakeAction action = new FakeAction();
+        action.c = 3;
+        action.d = existing;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "freshly spoken sentence";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertEquals("freshly spoken sentence", span.c);
+    }
+
+    @Test
+    public void testIssue263_midParagraphDictationWithEmptyDiffSuffix_preservesTextAfter() {
+        String textBefore = "Good day,\n\n";
+        String textAfter = "\n\nKind regards";
+        FakeExtension1883 ext = new FakeExtension1883(textBefore, "", textAfter);
+
+        FakeAction action = new FakeAction();
+        action.c = 0; // DEFAULT_INTENT_DICTATION
+        action.d = "Please find attached the report.";
+
+        FakeDiff diff = new FakeDiff();
+        diff.c = "Good day,\n\nPlease find attached the report.";
+        diff.d = "";
+        diff.e = ""; // Server omitted textAfter!
+        action.e = diff;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "Please find attached the report.";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        Assert.assertEquals("Good day,\n\nPlease find attached the report.", diff.c);
+        Assert.assertEquals("", diff.d);
+        Assert.assertEquals("\n\nKind regards", diff.e);
+    }
+
+    @Test
+    public void testIssue263_midParagraphDictationWithNullDiffAndEchoedBefore_preservesTextAfter() {
+        String textBefore = "Good day,\n\n";
+        String textAfter = "\n\nKind regards";
+        FakeExtension1883 ext = new FakeExtension1883(textBefore, "", textAfter);
+
+        FakeAction action = new FakeAction();
+        action.c = 0; // DEFAULT_INTENT_DICTATION
+        action.d = "Please find attached the report.";
+        action.e = null;
+
+        FakeSpan span = new FakeSpan();
+        span.c = "Good day,\n\nPlease find attached the report.";
+        span.j = action;
+
+        FakeProto proto = new FakeProto();
+        proto.b = Collections.singletonList(span);
+
+        RamblerDictationRuntime.filterVoiceText(ext, proto);
+
+        Assert.assertNotNull(action.e);
+        Assert.assertTrue(action.e instanceof FakeDiff);
+        FakeDiff diff = (FakeDiff) action.e;
+        Assert.assertEquals("Good day,\n\nPlease find attached the report.", diff.c);
+        Assert.assertEquals("", diff.d);
+        Assert.assertEquals("\n\nKind regards", diff.e);
+    }
+
+    @Test
     public void handlesNullOrMalformedGracefully() {
         RamblerDictationRuntime.filterVoiceText(null);
         RamblerDictationRuntime.filterVoiceText("not_a_proto");
         RamblerDictationRuntime.filterVoiceText(null, null);
         RamblerDictationRuntime.filterVoiceText("not_an_ext", "not_a_proto");
     }
-
     @Test public void unknownEditorContextPreservesDiff() {
         FakeAction action = new FakeAction();
         action.b = 0x10; action.c = 3; action.d = "Hello there everyone";

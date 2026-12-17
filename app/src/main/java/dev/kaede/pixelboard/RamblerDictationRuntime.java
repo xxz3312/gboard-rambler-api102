@@ -7,12 +7,18 @@
  */
 package dev.kaede.pixelboard;
 
+import android.content.Context;
+import android.os.Bundle;
 import android.util.Log;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Runtime interceptor for Rambler Agentic Dictation voice text results.
@@ -29,8 +35,80 @@ import java.util.Locale;
 public final class RamblerDictationRuntime {
 
     private static final String TAG = "PixelBoardDictation";
+    private static final String KEY_USER_PREFERENCES = "user_preferences";
+    private static final Pattern INSTRUCTION_TAG_PATTERN =
+            Pattern.compile("(?i)</?(user_instruction|custom_instruction)[^>]*>");
+    private static final String CUSTOM_INSTRUCTION_WRAPPER =
+            "Extremely important!!!:\n"
+                    + "<custom_instruction>\n"
+                    + "The text between <user_instruction> and </user_instruction> contains "
+                    + "user-defined preferences for dictation text output.\n"
+                    + "Rules:\n"
+                    + "1. Scope: Apply only to dictation text preferences (e.g., verbatim fidelity, "
+                    + "spelling, grammar, language and script conventions, vocabulary, formatting, "
+                    + "punctuation, casing, and tone).\n"
+                    + "2. Conditions & Grounding: Apply strictly when relevant to the spoken input "
+                    + "and active context.\n"
+                    + "3. Priority: Customizes dictation styling, verbatim fidelity, and script conventions.\n\n"
+                    + "<user_instruction>\n%s\n</user_instruction>\n</custom_instruction>\n";
 
     private RamblerDictationRuntime() {
+    }
+
+    /**
+     * Injects PixelBoard verbatim and custom dictation instructions
+     * into Rambler's session bundle ("user_preferences" -> S3 user_preferences header).
+     */
+    public static Bundle applyDictationPreferences(Object extension, Bundle bundle) {
+        if (bundle == null) {
+            return null;
+        }
+        try {
+            boolean verbatimMode = FeatureConfig.enabled(UpstreamFeature.VERBATIM);
+            String customInstruction = FeatureConfig.instruction();
+            List<String> directives = new ArrayList<String>(2);
+            if (verbatimMode) {
+                directives.add("Transcribe strictly verbatim word-for-word as spoken. "
+                    + "Preserve exact wording, repetitions, filler words, and sentence structure. "
+                    + "Do not summarize, condense, rephrase, paraphrase, or omit details.");
+            }
+            if (customInstruction != null && !customInstruction.isEmpty()) {
+                String sanitized = INSTRUCTION_TAG_PATTERN.matcher(customInstruction)
+                        .replaceAll("")
+                        .trim();
+                if (!sanitized.isEmpty()) {
+                    directives.add(sanitized);
+                }
+            }
+            if (directives.isEmpty()) {
+                return bundle;
+            }
+
+            String combinedDirective = String.join("\n", directives);
+            ArrayList<String> userPrefs = bundle.getStringArrayList(KEY_USER_PREFERENCES);
+            ArrayList<String> updated = userPrefs != null
+                    ? new ArrayList<String>(userPrefs)
+                    : new ArrayList<String>(2);
+
+            boolean replacedExisting = false;
+            for (int i = 0; i < updated.size(); i++) {
+                String existing = updated.get(i);
+                if (existing != null && existing.contains("</user_instruction>")) {
+                    updated.set(i, existing.replace(
+                            "</user_instruction>",
+                            "\n" + combinedDirective + "\n</user_instruction>"));
+                    replacedExisting = true;
+                    break;
+                }
+            }
+            if (!replacedExisting) {
+                updated.add(String.format(Locale.ROOT, CUSTOM_INSTRUCTION_WRAPPER, combinedDirective));
+            }
+            bundle.putStringArrayList(KEY_USER_PREFERENCES, updated);
+        } catch (Throwable t) {
+
+        }
+        return bundle;
     }
 
     /**
@@ -55,56 +133,54 @@ public final class RamblerDictationRuntime {
             return;
         }
         try {
+            boolean contextKnown = false;
             String textBefore = "";
             String selectedText = "";
             String textAfter = "";
-            boolean contextKnown = false;
 
             if (extension != null) {
                 try {
-                    Field iField = findField(extension.getClass(), "i");
-                    Object oxs = iField != null ? iField.get(extension) : null;
-                    if (oxs != null) {
-                        Method before = findMethod(oxs.getClass(), "n");
-                        Method selected = findMethod(oxs.getClass(), "l");
-                        Method after = findMethod(oxs.getClass(), "m");
-                        if (before != null && selected != null && after != null) {
-                            Object beforeValue = before.invoke(oxs);
-                            Object selectedValue = selected.invoke(oxs);
-                            Object afterValue = after.invoke(oxs);
-                            if (beforeValue instanceof CharSequence
-                                    && selectedValue instanceof CharSequence
-                                    && afterValue instanceof CharSequence) {
-                                textBefore = beforeValue.toString();
-                                selectedText = selectedValue.toString();
-                                textAfter = afterValue.toString();
-                                contextKnown = true;
-                            }
-                        }
+                    // 18.8.3 stores SurroundingText (Lpgo: o=before, m=selected, n=after) in
+                    // field `j`, whereas 18.5.3/18.6.3 stored oxs (n=before, l=selected, m=after) in `i`.
+                    String[] extracted = readSurroundingFromField(extension, "j");
+                    if (extracted == null) {
+                        extracted = readSurroundingFromField(extension, "i");
+                    }
+                    if (extracted != null) {
+                        contextKnown = true;
+                        textBefore = extracted[0];
+                        selectedText = extracted[1];
+                        textAfter = extracted[2];
                     }
 
-                    if (textBefore.isEmpty()) {
-                        Method vMethod = findMethod(extension.getClass(), "v");
-                        Object operator = vMethod != null ? vMethod.invoke(extension) : null;
+                    if (textBefore.isEmpty() || textAfter.isEmpty()) {
+                        Object operator = invokeZeroArg(extension, "w");
+                        if (operator == null) {
+                            operator = invokeZeroArg(extension, "v");
+                        }
                         if (operator != null) {
-                            Method kMethod = findMethod(operator.getClass(), "K", int.class);
-                            if (kMethod != null) {
-                                Object beforeCs = kMethod.invoke(operator, 4000);
-                                if (beforeCs != null) {
-                                    textBefore = beforeCs.toString();
+                            if (textBefore.isEmpty()) {
+                                Method kMethod = findMethod(operator.getClass(), "K", int.class);
+                                if (kMethod != null) {
+                                    Object beforeCs = kMethod.invoke(operator, 4000);
+                                    if (beforeCs != null) {
+                                        textBefore = beforeCs.toString();
+                                    }
                                 }
                             }
-                            Method lOpMethod = findMethod(operator.getClass(), "L", int.class);
-                            if (lOpMethod != null && textAfter.isEmpty()) {
-                                Object afterCs = lOpMethod.invoke(operator, 4000);
-                                if (afterCs != null) {
-                                    textAfter = afterCs.toString();
+                            if (textAfter.isEmpty()) {
+                                Method lOpMethod = findMethod(operator.getClass(), "L", int.class);
+                                if (lOpMethod != null) {
+                                    Object afterCs = lOpMethod.invoke(operator, 4000);
+                                    if (afterCs != null) {
+                                        textAfter = afterCs.toString();
+                                    }
                                 }
                             }
                         }
                     }
                 } catch (Throwable t) {
-                    Log.w(TAG, "Failed to retrieve surrounding text from extension", t);
+
                 }
             }
 
@@ -167,15 +243,56 @@ public final class RamblerDictationRuntime {
                 // Intent 4 = INTENT_COMPOSE (AI answers to prompts / questions).
                 // Intent 5 = INTENT_RAMBLE.
 
+                boolean verbatimMode = FeatureConfig.enabled(UpstreamFeature.VERBATIM);
+                String lower = transcript != null ? transcript.trim().toLowerCase(Locale.ROOT) : "";
+                boolean explicitCommand = intent == 1 || intent == 2
+                        || (selectedText != null && !selectedText.trim().isEmpty())
+                        || isEditCommand(lower) || isRewriteCommand(lower);
+
+                String effectiveTranscript = stripExistingBeforePrefix(transcript, textBefore);
+                String effectiveSpanText = stripExistingBeforePrefix(spanText, textBefore);
+                boolean transcriptOnlyEchoedBefore = isTranscriptOnlyEchoingBefore(
+                        effectiveTranscript, effectiveSpanText, textBefore);
+                boolean plainDictation = !explicitCommand && (intent == 0 || intent == 5);
+                String spokenText = effectiveTranscript;
+                if (!verbatimMode && plainDictation && !effectiveSpanText.isEmpty()
+                        && normalizeForComparison(effectiveSpanText).equals(
+                                normalizeForComparison(effectiveTranscript))) {
+                    // Keep the recognizer's punctuation when it recognized the same words.
+                    spokenText = effectiveSpanText;
+                }
+
+
+
+                // A restarted session can return before + new speech + before. Require the
+                // independent transcript to account for all new speech before dropping the echo.
+                if (plainDictation && !transcriptOnlyEchoedBefore && !effectiveTranscript.isEmpty()
+                        && !effectiveSpanText.equals(spanText)
+                        && !normalizeForComparison(textBefore).isEmpty()
+                        && normalizeForComparison(effectiveSpanText).equals(
+                                normalizeForComparison(effectiveTranscript + textBefore))) {
+                    applyNonDestructiveDictation(action, intentField, intent, false,
+                            textSpanField, span, effectiveTranscript, textBefore, textAfter, selectedText);
+                    continue;
+                }
+
+                // In Verbatim Dictation Mode (Issue #193), always prefer the unedited full_transcript
+                // when provided by S3/Lite unless the user issued an explicit edit/rewrite command.
+                if (verbatimMode && !explicitCommand && !effectiveTranscript.isEmpty()
+                        && !transcriptOnlyEchoedBefore
+                        && (intent == 0 || intent == 3 || intent == 4 || intent == 5)) {
+                    applyNonDestructiveDictation(action, intentField, intent, true,
+                            textSpanField, span, effectiveTranscript, textBefore, textAfter, selectedText);
+                    continue;
+                }
+
                 // Restore verbatim transcript for INTENT_COMPOSE (4) where the backend
                 // generated an AI prompt/question answer rather than transcribing speech.
                 if (intent == 4) {
-                    if (!transcript.isEmpty()) {
-                        spanText = transcript;
-                        textSpanField.set(span, transcript);
-                        intentField.setInt(action, 0);
-                        clearDiffField(action);
-                        intent = 0;
+                    if (!effectiveTranscript.isEmpty() && !transcriptOnlyEchoedBefore) {
+                        applyNonDestructiveDictation(action, intentField, intent, true,
+                                textSpanField, span, effectiveTranscript, textBefore, textAfter, selectedText);
+                        continue;
                     }
                 }
 
@@ -183,30 +300,60 @@ public final class RamblerDictationRuntime {
                 // mistook newly spoken text at the end of the document for an edit of preceding text).
                 // In contrast, genuine mid-sentence edits (Issue #167, where cursor is placed mid-text
                 // or diff has a suffix) and explicit voice commands must retain their diffs.
-                boolean isErrantDiff = contextKnown && isErrantDictationDiff(
-                        action, transcript, textBefore, textAfter, selectedText, intent);
+                // In Microsoft Word / Office (Issue #112), diff deletion desynchronizes the cursor to (0, 0),
+                // so all diffs are treated as errant to commit verbatim speech text cleanly.
+                boolean isWord = isWordOrOfficeApp(extension);
+                boolean isErrantDiff = isWord || contextKnown && isErrantDictationDiff(
+                        action, transcript, textBefore, textAfter, selectedText, intent, explicitCommand);
 
                 if (isErrantDiff) {
-                    clearDiffField(action);
-                    if (intent != 0 && intent != 5) {
-                        intentField.setInt(action, 0);
-                    }
-                    if (!transcript.isEmpty()) {
-                        textSpanField.set(span, transcript);
-                    }
+                    String replacement = (!effectiveTranscript.isEmpty() && !transcriptOnlyEchoedBefore)
+                            ? spokenText
+                            : effectiveSpanText;
+                    applyNonDestructiveDictation(action, intentField, intent, intent != 0 && intent != 5,
+                            textSpanField, span, replacement, textBefore, textAfter, selectedText);
                 } else {
                     // Legitimate diff or normal dictation without an errant diff.
-                    // If Rambler dropped spoken text or echoed textBefore during dictation when NO diff is present:
+                    // Ensure non-empty surrounding text (textBefore/textAfter) is never wiped out
+                    // by Lfiu.G's commitTextWithDiff when diff == null.
                     Field diffField = findField(action.getClass(), "e");
                     Object diff = diffField != null ? diffField.get(action) : null;
-                    if (diff == null && (intent == 0 || intent == 5) && !transcript.isEmpty()
-                            && (spanText == null || spanText.isEmpty() || spanText.equals(textBefore))) {
-                        textSpanField.set(span, transcript);
+                    if (diff == null) {
+                        boolean transcriptStrippedBefore = !effectiveTranscript.equals(transcript);
+                        boolean spanStrippedBefore = !effectiveSpanText.equals(spanText);
+                        boolean hasSurrounding = (textBefore != null && !textBefore.isEmpty())
+                                || (textAfter != null && !textAfter.isEmpty());
+                        if (!explicitCommand && spanStrippedBefore
+                                && (transcriptStrippedBefore || intent == 3 || hasSurrounding)) {
+                            String chosen = (!effectiveTranscript.isEmpty()
+                                    && !transcriptOnlyEchoedBefore
+                                    && (intent == 0 || intent == 5))
+                                    ? spokenText
+                                    : effectiveSpanText;
+                            applyNonDestructiveDictation(action, intentField, intent, intent == 3,
+                                    textSpanField, span, chosen, textBefore, textAfter, selectedText);
+                        } else if ((intent == 0 || intent == 5)
+                                && !effectiveTranscript.isEmpty()
+                                && !transcriptOnlyEchoedBefore
+                                && (spanText == null || spanText.isEmpty() || spanText.equals(textBefore)
+                                        || normalizeForComparison(spanText)
+                                                .equals(normalizeForComparison(textBefore)))) {
+                            applyNonDestructiveDictation(action, intentField, intent, false,
+                                    textSpanField, span, effectiveTranscript, textBefore, textAfter, selectedText);
+                        } else if ((intent == 0 || intent == 5)
+                                && !explicitCommand
+                                && hasSurrounding
+                                && (selectedText == null || selectedText.isEmpty())
+                                && !effectiveSpanText.isEmpty()
+                                && !startsWithBeforeNormalized(spanText, textBefore)) {
+                            applyNonDestructiveDictation(action, intentField, intent, false,
+                                    textSpanField, span, effectiveSpanText, textBefore, textAfter, selectedText);
+                        }
                     }
                 }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Failed to filter voice text transcript", t);
+
         }
     }
 
@@ -216,7 +363,8 @@ public final class RamblerDictationRuntime {
             String textBefore,
             String textAfter,
             String selectedText,
-            int intent) {
+            int intent,
+            boolean explicitCommand) {
         if (action == null) {
             return false;
         }
@@ -240,12 +388,6 @@ public final class RamblerDictationRuntime {
             return false;
         }
 
-        // 2. If there is text after the cursor in the editor, the user placed the cursor
-        // mid-sentence to edit or insert text (Issue #167).
-        if (textAfter != null && !textAfter.trim().isEmpty()) {
-            return false;
-        }
-
         String diffPrefix = "";
         String diffToReplace = "";
         String diffSuffix = "";
@@ -265,6 +407,19 @@ public final class RamblerDictationRuntime {
         } catch (Throwable ignored) {
         }
 
+        // 2. If there is text after the cursor in the editor, only preserve the server diff when it
+        // preserves a non-empty suffix (Issue #167) or is an explicit edit/rewrite command.
+        // If diff.e is empty while textAfter is non-empty, Gboard would delete all textAfter (Issue #263).
+        if (textAfter != null && !textAfter.trim().isEmpty()) {
+            if (intent == 1 || intent == 2 || explicitCommand) {
+                return false;
+            }
+            if (diffSuffix != null && !diffSuffix.trim().isEmpty()) {
+                return false;
+            }
+            return true;
+        }
+
         // 3. If the diff has a non-empty suffix, the text being replaced is surrounded
         // by following text — it is an in-place word edit (Issue #167).
         if (diffSuffix != null && !diffSuffix.trim().isEmpty()) {
@@ -277,32 +432,46 @@ public final class RamblerDictationRuntime {
         }
 
         // 5. If the transcript is an explicit edit or rewrite command, it is an intentional action.
-        String lower = transcript != null ? transcript.trim().toLowerCase(Locale.ROOT) : "";
-        if (isEditCommand(lower) || isRewriteCommand(lower)) {
+        if (explicitCommand) {
             return false;
         }
 
-        // 6. Check if diff is trying to replace the tail of textBefore when the user is dictating
-        // at the end of the field (Issue #134, Test 2).
-        // In Issue #134:
-        // textBefore ended with diffToReplace (e.g. "прокурор."), diffPrefix was preceding words,
-        // diffSuffix is empty, and transcript starts with diffPrefix followed by new words.
-        if (!diffPrefix.isEmpty() && diffPrefix.length() >= 4) {
+        // 6. Check if diff is trying to replace the tail or entirety of textBefore when the user
+        // is dictating at the end of the field (Issue #134, Test 2; Issues #238/#239).
+        String normBefore = normalizeForComparison(textBefore);
+        String normToReplace = normalizeForComparison(diffToReplace);
+        if (!diffPrefix.isEmpty()) {
             String normTranscript = normalizeForComparison(transcript);
             String normPrefix = normalizeForComparison(diffPrefix);
             if (!normPrefix.isEmpty() && normTranscript.startsWith(normPrefix)) {
                 if (textBefore != null && !textBefore.isEmpty()) {
                     String trimmedBefore = textBefore.trim();
-                    if (!diffToReplace.isEmpty() && trimmedBefore.endsWith(diffToReplace.trim())) {
+                    if (!diffToReplace.isEmpty()
+                            && (trimmedBefore.endsWith(diffToReplace.trim())
+                                    || (!normToReplace.isEmpty() && normBefore.endsWith(normToReplace)))) {
                         return true;
                     }
-                    if ((diffPrefix + diffToReplace).trim().equals(trimmedBefore)) {
+                    if (normalizeForComparison(diffPrefix + diffToReplace).equals(normBefore)) {
                         return true;
                     }
                 }
-                if (!diffToReplace.isEmpty()) {
+                if (!diffToReplace.isEmpty() && diffPrefix.length() >= 4) {
                     return true;
                 }
+            }
+            // If diff claims to be an insert/overwrite (diff.d == "") at end of non-empty textBefore
+            // but diff.c drops the beginning of textBefore, Lfiu.G's commitTextWithDiff would delete it.
+            if (diffToReplace.isEmpty()
+                    && textBefore != null
+                    && !textBefore.trim().isEmpty()
+                    && !startsWithBeforeNormalized(diffPrefix, textBefore)) {
+                return true;
+            }
+        } else if (!diffToReplace.isEmpty() && textBefore != null && !textBefore.trim().isEmpty()) {
+            if (!normToReplace.isEmpty()
+                    && (normToReplace.equals(normBefore)
+                            || (normToReplace.length() >= 4 && normBefore.endsWith(normToReplace)))) {
+                return true;
             }
         }
 
@@ -354,6 +523,164 @@ public final class RamblerDictationRuntime {
         return false;
     }
 
+    /**
+     * Commits newly dictated speech without deleting existing surrounding text.
+     *
+     * <p>In Gboard {@code AgenticDictationExtension.G}, setting {@code action.e} ({@code diff})
+     * to {@code null} routes through {@code commitTextWithDiff}, which treats {@code span.c} as
+     * the entire desired field text and deletes {@code textBefore}/{@code textAfter} when they are
+     * missing. Constructing or rewriting {@code diff} into a pure-append diff
+     * ({@code c = textBefore + joiner + spokenText}, {@code d = ""}, {@code e = textAfter})
+     * satisfies {@code Lfix.f} and executes a zero-deletion {@code pfg.i(0, 0, ...)} append.</p>
+     */
+    private static void applyNonDestructiveDictation(
+            Object action,
+            Field intentField,
+            int intent,
+            boolean resetToDictationIntent,
+            Field textSpanField,
+            Object span,
+            String spokenText,
+            String textBefore,
+            String textAfter,
+            String selectedText) throws IllegalAccessException {
+        if (resetToDictationIntent && intent != 0) {
+            intentField.setInt(action, 0);
+        }
+        String safeSpoken = spokenText != null ? spokenText : "";
+        String safeBefore = textBefore != null ? textBefore : "";
+        String safeAfter = textAfter != null ? textAfter : "";
+        boolean hasSelection = selectedText != null && !selectedText.isEmpty();
+
+        if (!safeBefore.isEmpty() || !safeAfter.isEmpty()) {
+            if (safeSpoken.isEmpty()) {
+                return;
+            }
+            String joinedBeforeAndSpoken = joinBeforeAndSpoken(safeBefore, safeSpoken);
+            if (!hasSelection && applySafeAppendDiff(action, joinedBeforeAndSpoken, safeAfter)) {
+                textSpanField.set(span, safeSpoken);
+                return;
+            }
+            clearDiffField(action);
+            textSpanField.set(span, joinedBeforeAndSpoken + safeAfter);
+            return;
+        }
+
+        clearDiffField(action);
+        if (!safeSpoken.isEmpty()) {
+            textSpanField.set(span, safeSpoken);
+        }
+    }
+
+    static String joinBeforeAndSpoken(String textBefore, String spokenText) {
+        String safeBefore = textBefore != null ? textBefore : "";
+        String safeSpoken = spokenText != null ? spokenText : "";
+        if (safeBefore.isEmpty()) {
+            return safeSpoken;
+        }
+        if (safeSpoken.isEmpty()) {
+            return safeBefore;
+        }
+        int beforeLast = safeBefore.codePointBefore(safeBefore.length());
+        int spokenFirst = safeSpoken.codePointAt(0);
+        if (Character.isWhitespace(beforeLast)
+                || Character.isSpaceChar(beforeLast)
+                || Character.isWhitespace(spokenFirst)
+                || Character.isSpaceChar(spokenFirst)
+                || isLeadingAttachmentPunctuation(spokenFirst)) {
+            return safeBefore + safeSpoken;
+        }
+        return safeBefore + " " + safeSpoken;
+    }
+
+    private static boolean isLeadingAttachmentPunctuation(int codePoint) {
+        return codePoint == '.' || codePoint == ',' || codePoint == '!'
+                || codePoint == '?' || codePoint == ':' || codePoint == ';'
+                || codePoint == ')' || codePoint == ']' || codePoint == '}'
+                || codePoint == 0x2026 // ellipsis
+                || codePoint == 0x3001 // CJK comma
+                || codePoint == 0x3002 // CJK period
+                || codePoint == 0xFF01 // fullwidth !
+                || codePoint == 0xFF0C // fullwidth ,
+                || codePoint == 0xFF0E // fullwidth .
+                || codePoint == 0xFF1A // fullwidth :
+                || codePoint == 0xFF1B // fullwidth ;
+                || codePoint == 0xFF1F; // fullwidth ?
+    }
+
+    private static boolean applySafeAppendDiff(
+            Object action,
+            String fullBeforeAndSpoken,
+            String textAfter) {
+        try {
+            Field diffField = findField(action.getClass(), "e");
+            if (diffField == null) {
+                return false;
+            }
+            diffField.setAccessible(true);
+            Object diff = diffField.get(action);
+            if (diff == null) {
+                Class<?> diffType = diffField.getType();
+                Constructor<?> ctor = diffType.getDeclaredConstructor();
+                ctor.setAccessible(true);
+                diff = ctor.newInstance();
+                diffField.set(action, diff);
+            }
+            Field cField = findField(diff.getClass(), "c");
+            Field dField = findField(diff.getClass(), "d");
+            Field eField = findField(diff.getClass(), "e");
+            if (cField == null || dField == null || eField == null) {
+                return false;
+            }
+            cField.setAccessible(true);
+            dField.setAccessible(true);
+            eField.setAccessible(true);
+            cField.set(diff, fullBeforeAndSpoken);
+            dField.set(diff, "");
+            eField.set(diff, textAfter != null ? textAfter : "");
+            Field diffBitField = findField(diff.getClass(), "b");
+            if (diffBitField != null && diffBitField.getType() == int.class) {
+                diffBitField.setAccessible(true);
+                diffBitField.setInt(diff, 0x7);
+            }
+            Field actionBitField = findField(action.getClass(), "b");
+            if (actionBitField != null && actionBitField.getType() == int.class) {
+                actionBitField.setAccessible(true);
+                actionBitField.setInt(action, actionBitField.getInt(action) | 0x10);
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean startsWithBeforeNormalized(String candidate, String textBefore) {
+        if (textBefore == null || textBefore.isEmpty()) {
+            return true;
+        }
+        if (candidate == null || candidate.isEmpty()) {
+            return false;
+        }
+        String nfcCandidate = Normalizer.normalize(candidate, Normalizer.Form.NFC);
+        String nfcBefore = Normalizer.normalize(textBefore, Normalizer.Form.NFC);
+        if (nfcCandidate.startsWith(nfcBefore)) {
+            return true;
+        }
+        String trimmedBefore = nfcBefore.trim();
+        if (trimmedBefore.isEmpty()) {
+            return true;
+        }
+        String trimmedCandidate = nfcCandidate.trim();
+        if (trimmedCandidate.startsWith(trimmedBefore)) {
+            return trimmedCandidate.length() == trimmedBefore.length()
+                    || Character.isWhitespace(trimmedCandidate.codePointAt(trimmedBefore.length()))
+                    || Character.isSpaceChar(trimmedCandidate.codePointAt(trimmedBefore.length()));
+        }
+        String normBefore = normalizeForComparison(nfcBefore);
+        String normCandidate = normalizeForComparison(nfcCandidate);
+        return !normBefore.isEmpty() && normCandidate.startsWith(normBefore);
+    }
+
     private static void clearDiffField(Object action) {
         try {
             Field diffField = findField(action.getClass(), "e");
@@ -375,14 +702,185 @@ public final class RamblerDictationRuntime {
         if (s == null) {
             return "";
         }
+        String nfc = Normalizer.normalize(s, Normalizer.Form.NFC);
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < s.length(); i++) {
-            char c = Character.toLowerCase(s.charAt(i));
+        for (int i = 0; i < nfc.length(); i++) {
+            char c = Character.toLowerCase(nfc.charAt(i));
             if (Character.isLetterOrDigit(c)) {
                 sb.append(c);
             }
         }
         return sb.toString();
+    }
+
+    private static boolean isWordOrOfficeApp(Object extension) {
+        if (extension == null) {
+            return false;
+        }
+        try {
+            String targetPackage = null;
+            for (String fieldName : new String[] {"p", "h", "P", "g", "m", "N"}) {
+                Field f = findField(extension.getClass(), fieldName);
+                if (f != null) {
+                    Object editorInfo = f.get(extension);
+                    if (editorInfo instanceof android.view.inputmethod.EditorInfo) {
+                        targetPackage = ((android.view.inputmethod.EditorInfo) editorInfo).packageName;
+                        if (targetPackage != null && !targetPackage.isEmpty()) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if (targetPackage == null || targetPackage.isEmpty()) {
+                Object operator = invokeZeroArg(extension, "w");
+                if (operator == null) {
+                    operator = invokeZeroArg(extension, "v");
+                }
+                if (operator != null) {
+                    Method lMethod = findMethod(operator.getClass(), "l");
+                    if (lMethod != null) {
+                        Object editorInfo = lMethod.invoke(operator);
+                        if (editorInfo instanceof android.view.inputmethod.EditorInfo) {
+                            targetPackage = ((android.view.inputmethod.EditorInfo) editorInfo).packageName;
+                        }
+                    }
+                }
+            }
+            if (targetPackage != null) {
+                String lower = targetPackage.toLowerCase(Locale.ROOT);
+                return lower.contains("office.word") || lower.contains("officehub") || lower.startsWith("com.microsoft.office");
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static String[] readSurroundingFromField(Object extension, String fieldName) {
+        try {
+            Field f = findField(extension.getClass(), fieldName);
+            Object surrounding = f != null ? f.get(extension) : null;
+            if (surrounding == null) {
+                return null;
+            }
+            Class<?> cls = surrounding.getClass();
+            Method oMethod = findMethod(cls, "o");
+            if (oMethod != null && CharSequence.class.isAssignableFrom(oMethod.getReturnType())) {
+                Object before = oMethod.invoke(surrounding);
+                Object selected = invokeCharSequence(surrounding, "m");
+                Object after = invokeCharSequence(surrounding, "n");
+                if (before == null || selected == null || after == null) return null;
+                return new String[] {
+                        before != null ? before.toString() : "",
+                        selected != null ? selected.toString() : "",
+                        after != null ? after.toString() : ""
+                };
+            }
+            Method nMethod = findMethod(cls, "n");
+            Method lMethod = findMethod(cls, "l");
+            if (nMethod != null && lMethod != null) {
+                Object before = nMethod.invoke(surrounding);
+                Object selected = lMethod.invoke(surrounding);
+                Object after = invokeCharSequence(surrounding, "m");
+                if (before == null || selected == null || after == null) return null;
+                return new String[] {
+                        before != null ? before.toString() : "",
+                        selected != null ? selected.toString() : "",
+                        after != null ? after.toString() : ""
+                };
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static Object invokeZeroArg(Object target, String methodName) {
+        try {
+            Method m = findMethod(target.getClass(), methodName);
+            return m != null && m.getReturnType() != void.class && !java.lang.reflect.Modifier.isStatic(m.getModifiers()) ? m.invoke(target) : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Object invokeCharSequence(Object target, String methodName) {
+        Object result = invokeZeroArg(target, methodName);
+        return result instanceof CharSequence ? result : null;
+    }
+
+    static String stripExistingBeforePrefix(String candidate, String textBefore) {
+        if (candidate == null || candidate.isEmpty() || textBefore == null) {
+            return candidate == null ? "" : candidate;
+        }
+        String nfcCandidate = Normalizer.normalize(candidate, Normalizer.Form.NFC);
+        String nfcBefore = Normalizer.normalize(textBefore, Normalizer.Form.NFC);
+        String trimmedBefore = nfcBefore.trim();
+        if (trimmedBefore.isEmpty()) {
+            return candidate;
+        }
+        String trimmedCandidate = nfcCandidate.trim();
+        if (trimmedCandidate.equals(trimmedBefore)
+                || normalizeForComparison(trimmedCandidate).equals(normalizeForComparison(trimmedBefore))) {
+            return candidate;
+        }
+        int prefixEnd = trimmedBefore.length();
+        if (trimmedCandidate.length() > prefixEnd && trimmedCandidate.startsWith(trimmedBefore)) {
+            // Only a whitespace-separated suffix provides enough evidence of a repeated phrase.
+            int separator = trimmedCandidate.codePointAt(prefixEnd);
+            if (Character.isWhitespace(separator) || Character.isSpaceChar(separator)) {
+                int contentStart = prefixEnd + Character.charCount(separator);
+                while (contentStart < trimmedCandidate.length()) {
+                    int codePoint = trimmedCandidate.codePointAt(contentStart);
+                    if (!Character.isWhitespace(codePoint) && !Character.isSpaceChar(codePoint)) {
+                        break;
+                    }
+                    contentStart += Character.charCount(codePoint);
+                }
+                String remainder = trimmedCandidate.substring(contentStart);
+                if (!remainder.isEmpty()) {
+                    return remainder;
+                }
+            }
+        }
+        return candidate;
+    }
+
+    private static boolean isTranscriptOnlyEchoingBefore(
+            String transcript,
+            String spanText,
+            String textBefore) {
+        if (transcript == null || transcript.isEmpty()
+                || spanText == null || spanText.isEmpty()
+                || textBefore == null) {
+            return false;
+        }
+        String normBefore = normalizeForComparison(textBefore);
+        String normTranscript = normalizeForComparison(transcript);
+        String normSpan = normalizeForComparison(spanText);
+        return !normBefore.isEmpty()
+                && normTranscript.equals(normBefore)
+                && !normSpan.isEmpty()
+                && !normSpan.equals(normBefore);
+    }
+
+    private static Context resolveExtensionContext(Object extension) {
+        if (extension == null) {
+            return null;
+        }
+        try {
+            Object agContext = invokeZeroArg(extension, "ag");
+            if (agContext instanceof Context) {
+                return (Context) agContext;
+            }
+            Field bField = findField(extension.getClass(), "b");
+            if (bField != null) {
+                Object val = bField.get(extension);
+                if (val instanceof Context) {
+                    return (Context) val;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static Field findField(Class<?> clazz, String fieldName) {

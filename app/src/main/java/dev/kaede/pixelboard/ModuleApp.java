@@ -59,6 +59,7 @@ public final class ModuleApp extends Application implements XposedServiceHelper.
             SharedPreferences.Editor editor = remote.edit()
                     .putBoolean("clipboard_focus_sync",local.getBoolean("clipboard_focus_sync",false))
                     .putString(ClipboardRetention.KEY, catalog.retention?"stock":ClipboardRetention.sanitize(local.getString(ClipboardRetention.KEY, "stock")))
+                    .putString("dictation_instruction", local.getString("dictation_instruction", ""))
                     .putBoolean("rambler", local.getBoolean("rambler", false))
                     .remove("spellchecker")
                     .putBoolean("diagnostics", local.getBoolean("diagnostics", false))

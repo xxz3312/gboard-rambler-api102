@@ -15,7 +15,8 @@ final class RamblerDictationHooks {
     private static final String EXTENSION =
             "com/google/android/apps/inputmethod/libs/agenticdictation/extension/AgenticDictationExtension";
     private static final String[][] CALLBACKS = {
-        {"fhv", "aaru", "sgm"}, {"fde", "aajc", "rzc"}, {"ffh", "aaks", "sao"}
+        {"fhv", "aaru", "sgm"}, {"fde", "aajc", "rzc"}, {"ffh", "aaks", "sao"},
+        {"fiw", "abhz", "smi"}, {"fiu", "abhx", "smg"}, {"isi", "adxp", "vni"}
     };
     static void install(XposedModule module, Context context, ClassLoader loader) {
         try {
@@ -38,13 +39,29 @@ final class RamblerDictationHooks {
             module.hook(matches.get(0)).intercept(chain -> {
                 if (FeatureConfig.rambler() && RamblerSelection.mayExpose(context)) {
                     Object proto = chain.getArgs().get(0);
-                    // Never inspect or log the user's transcript; validate all field types before mutation.
+                    // Never log the user's transcript; validate all field types before mutation.
                     if (validProto(proto))
                         RamblerDictationRuntime.filterVoiceText(chain.getThisObject(), proto);
                 }
                 return chain.proceed();
             });
-            CloudRuntimeStatus.send(context, "DICTATION_REPAIR", "installed:upstream-1.3.5");
+            try (HostDex dex = new HostDex(context)) {
+                var targets = dex.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                        .declaredClass(matches.get(0).getDeclaringClass().getName())
+                        .usingStrings("session_type", "user_preferences")));
+                Method prefs = targets.size() == 1 ? HostDex.reflectMethod(targets.get(0), loader) : null;
+                if (prefs != null && prefs.getReturnType() == android.os.Bundle.class
+                        && !Modifier.isStatic(prefs.getModifiers())) {
+                    module.hook(prefs).intercept(chain -> {
+                        Object result = chain.proceed();
+                        if (FeatureConfig.rambler() && RamblerSelection.mayExpose(context)
+                                && result instanceof android.os.Bundle bundle)
+                            return RamblerDictationRuntime.applyDictationPreferences(chain.getThisObject(), bundle);
+                        return result;
+                    });
+                }
+                CloudRuntimeStatus.send(context, "DICTATION_REPAIR", "installed:1.4.2 preferences=" + (prefs != null));
+            }
         } catch (RuntimeException | LinkageError error) {
             CloudRuntimeStatus.send(context, "DICTATION_REPAIR", "skipped:" + error.getClass().getSimpleName());
         }

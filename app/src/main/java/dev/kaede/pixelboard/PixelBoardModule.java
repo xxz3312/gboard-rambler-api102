@@ -107,6 +107,7 @@ public final class PixelBoardModule extends XposedModule {
                 +" extrasInstalled="+(FeatureConfig.extrasRequested() && getterInstalled));
         boolean roundedPreference = installNativePreferences(loader);
         RuntimeFeatureHooks.install(this, hostContext, loader);
+        ExtensionHooks.install(this, hostContext, loader, gboardVersion(context));
         RamblerUiHooks.install(this, hostContext, loader);
         RamblerDictationHooks.install(this, hostContext, loader);
         CloudRuntimeStatus.send(hostContext,"EXTRAS",

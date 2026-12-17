@@ -60,6 +60,7 @@ public final class FeatureConfig {
         for (UpstreamFeature feature : UpstreamFeature.values()) if (enabled(feature)) selected.add(feature);
         return selected.toString();
     }
+    static String instruction() { return remote == null ? "" : remote.getString("dictation_instruction", ""); }
     public static boolean clipboardSync() { return state.has("clipboard_focus_sync"); }
     public static String retention() { return nativeSettings.retention ? "stock" : state.retention; }
     public static boolean scanText() { return state.has("scan_text"); }

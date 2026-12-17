@@ -2,6 +2,8 @@
 No APK or disassembled instructions are copied to this repository.
 """
 import hashlib
+import os
+import subprocess
 import json
 import re
 import sys
@@ -46,9 +48,9 @@ def owner(anchor):
 def signature(k, desc):
     return k[2] == desc
 
-base = owner("com/google/android/apps/inputmethod/libs/agenticdictation/ui/impl/AbstractRamblerUiController")
 header = owner("com/google/android/apps/inputmethod/libs/agenticdictation/ui/impl/RamblerUiVkController")
-assert classes[header].get_superclassname() == base
+base = classes[header].get_superclassname()
+assert base in classes and base != "Ljava/lang/Object;"
 family = [v for k, v in methods.items() if k[0] == base]
 arg = "(ILjava/lang/Runnable;)"
 factory = unique(v["key"] for v in family if v["desc"].startswith(arg)
@@ -72,15 +74,23 @@ widget_key = unique(k for k in keys if k[0] != header)
 hide = unique(k for k, v in methods.items() if k[0] == header and v["desc"] == "(Landroid/view/ViewGroup;Z)V"
               and "getChildCount" in v["text"] and "->animate()" in v["text"])
 android = APK(apk)
-resources = android.get_android_resources()
+# Modern Gboard uses compact Android resource entries that Androguard 4.1 misreads.
 labels = {}
-for package, locales in resources.get_resolved_strings().items():
-    for resource_id in locales.get("DEFAULT", {}):
-        for config, value in resources.get_resolved_res_configs(resource_id):
-            if config.get_qualifier() == "":
-                if value in ("Minimize keyboard", "Back to keyboard"):
-                    labels.setdefault(value, []).append(hex(resource_id))
-                break
+resource_id = None
+slot = None
+with subprocess.Popen([os.getenv("AAPT2", "aapt2"), "dump", "resources", apk],
+                      stdout=subprocess.PIPE, text=True, errors="replace") as dump:
+    for line in dump.stdout:
+        line = line.strip()
+        if line.startswith("resource "):
+            resource_id = line.split()[1] if " string/" in line else None
+            if line.endswith(" id/key_pos_header_end_extra_key"):
+                slot = line.split()[1]
+        elif resource_id and line in ('() "Minimize keyboard"', '() "Back to keyboard"'):
+            labels.setdefault(line[4:-1], []).append(resource_id)
+    if dump.wait() != 0:
+        raise RuntimeError("aapt2 could not read resources")
+assert slot is not None, "Missing header slot"
 assert set(labels) == {"Minimize keyboard", "Back to keyboard"}
 with open(apk, "rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -88,4 +98,4 @@ print(json.dumps({"version": android.get_androidversion_name(), "version_code": 
                   "sha256": digest, "graph": dict(zip(
                       ["header", "widget", "factory", "builder", "label", "build", "close", "close_icon", "teardown", "hide", "add", "remove"],
                       [header_key, widget_key, factory, builder, label, build, close, icon, tear, hide, add, remove])),
-                  "native_labels": labels}, indent=2))
+                  "header_slot": slot, "native_labels": labels}, indent=2))

@@ -107,7 +107,8 @@ public final class GboardResolver {
             android.util.Log.w("PixelBoardLS","Semantic resolver failed; verified signatures only",failure);
             // This is a signature fallback, not a blanket version-number allowlist.
             return new Result(knownFlags,knownVoice,knownFlags!=null && knownVoice!=null
-                    && "18.4.1".equals(knownVoice.id),"verified-signature-fallback",
+                    && ("18.4.1".equals(knownVoice.id) || ("18.8.4".equals(knownVoice.id)
+                    && knownVoice.id.equals(knownFlags.profile))),"verified-signature-fallback",
                     failure.getClass().getSimpleName()+": "+failure.getMessage());
         }
     }
