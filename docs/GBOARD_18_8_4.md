@@ -1,6 +1,6 @@
 # Gboard 18.8.4 适配记录
 
-测试版本为 Gboard Rambler 0.2.9。参考 [PixelBoard 1.4.2](https://github.com/Akshayykadam/PixelBoard/tree/34ced6b39e3e274b43de37a58f335835f1bed863)。当前模块通过 LSPosed API 102 在原版 Gboard 进程运行。此分支未发布正式版。
+适配版本为 Gboard Rambler 0.2.9。参考 [PixelBoard 1.4.2](https://github.com/Akshayykadam/PixelBoard/tree/34ced6b39e3e274b43de37a58f335835f1bed863)。当前模块通过 LSPosed API 102 在原版 Gboard 进程运行。
 
 ## 核验范围
 
