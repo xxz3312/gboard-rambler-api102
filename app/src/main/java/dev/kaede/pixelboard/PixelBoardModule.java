@@ -119,6 +119,9 @@ public final class PixelBoardModule extends XposedModule {
         FeatureConfig.compatibility(
                 voiceCompatible && voiceInstalled && getterInstalled,
                 writingCompatible && getterInstalled);
+        if (writingCompatible && getterInstalled) {
+            WritingToolsHandlerHooks.install(this, hostContext, loader, gboardVersion(context));
+        }
         if (FeatureConfig.writingTools()) {
             WritingToolsDiagnostics.probe(loader);
             if (FeatureConfig.diagnostics() && verifiedWritingTools184) observeWritingTools184State(loader);
